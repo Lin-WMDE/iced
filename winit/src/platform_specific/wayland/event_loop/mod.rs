@@ -143,9 +143,21 @@ impl SctkEventLoop {
                                     _ = state.handle_action(iced_runtime::platform_specific::wayland::Action::RoundedCorners(id, Some(v)));
                                 }
                             }
+                            crate::platform_specific::Action::SetParent {
+                                id,
+                                parent,
+                                modal,
+                                done,
+                            } => {
+                                state.set_parent(id, parent, modal);
+                                _ = done.send(());
+                            }
                             crate::platform_specific::Action::RemoveWindow(
                                 id,
                             ) => {
+                                if let Some(dialog) = state.xdg_dialogs.remove(&id) {
+                                    dialog.destroy();
+                                }
                                 // TODO clean up popups matching the window.
                                 if let Some(pos) = state
                                     .windows
@@ -381,6 +393,8 @@ impl SctkEventLoop {
                             1..=2,
                             (),
                         ).ok(),
+                        xdg_wm_dialog: registry_state.bind_one(&qh, 1..=1, ()).ok(),
+                        xdg_dialogs: HashMap::new(),
                         toplevel_manager: ToplevelManagerState::try_new(
                             &registry_state,
                             &qh,

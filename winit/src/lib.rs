@@ -48,7 +48,6 @@ pub use clipboard::Clipboard;
 pub use error::Error;
 pub use proxy::Proxy;
 use winit::dpi::PhysicalPosition;
-use winit::dpi::PhysicalSize;
 
 use crate::core::mouse;
 use crate::core::renderer;
@@ -409,6 +408,16 @@ where
 
                                 let visible = settings.visible;
                                 let max_size = settings.max_size;
+                                #[cfg(wayland_platform)]
+                                let parent = settings
+                                    .platform_specific
+                                    .parent
+                                    .map(|parent| {
+                                        (
+                                            parent,
+                                            settings.platform_specific.modal,
+                                        )
+                                    });
 
                                 #[cfg(target_arch = "wasm32")]
                                 let target =
@@ -520,6 +529,8 @@ where
                                         on_open,
                                         resize_border,
                                         max_size,
+                                        #[cfg(wayland_platform)]
+                                        parent,
                                     }),
                                 );
                                 #[cfg(feature = "a11y")]
@@ -706,6 +717,9 @@ enum Event<Message: 'static> {
         on_open: oneshot::Sender<window::Id>,
         resize_border: u32,
         max_size: Option<Size>,
+        /// WMDE: the window's parent, and whether it is modal to it.
+        #[cfg(wayland_platform)]
+        parent: Option<(window::Id, bool)>,
     },
     Exit,
     Dnd(dnd::DndEvent<dnd::DndSurface>),
@@ -888,11 +902,19 @@ async fn run_instance<P>(
                 on_open,
                 resize_border,
                 max_size,
+                #[cfg(wayland_platform)]
+                parent,
             } => {
                 #[cfg(wayland_platform)]
                 platform_specific_handler.send_wayland(
                     platform_specific::Action::TrackWindow(window.clone(), id),
                 );
+                // WMDE: a compositor places a window by its parent when the window maps, so
+                // the parent goes out before the first frame.
+                #[cfg(wayland_platform)]
+                if let Some((parent, modal)) = parent {
+                    platform_specific_handler.set_parent(id, parent, modal);
+                }
                 if compositor.is_none() {
                     match create_compositor::<P>(
                         window.clone(),
@@ -977,6 +999,32 @@ async fn run_instance<P>(
                     ),
                 );
                 let _ = ui_caches.insert(id, user_interface::Cache::default());
+
+                // WMDE: a window sized by its content (`autosize`) takes that size before its
+                // first frame. A compositor places a window by the size it maps with, and
+                // centres a dialog on its parent by it.
+                #[cfg(wayland_platform)]
+                {
+                    let _ = user_interfaces
+                        .get_mut(&id)
+                        .expect("Get user interface")
+                        .update(
+                            &[core::Event::PlatformSpecific(
+                                core::event::PlatformSpecific::Wayland(
+                                    core::event::wayland::Event::RequestResize,
+                                ),
+                            )],
+                            window.state.cursor(),
+                            &mut window.renderer,
+                            &mut clipboard,
+                            &mut messages,
+                        );
+                    if let Some(size) =
+                        clipboard.requested_logical_size.lock().unwrap().take()
+                    {
+                        _ = window.fit_to(&program, id, size);
+                    }
+                }
 
                 if make_visible {
                     window.raw.set_visible(true);
@@ -1443,43 +1491,10 @@ async fn run_instance<P>(
                     let mut needs_redraw = !messages.is_empty();
                     if let Some(requested_size) =
                         clipboard.requested_logical_size.lock().unwrap().take()
+                        && window.fit_to(&program, id, requested_size)
                     {
-                        let requested_physical_size: PhysicalSize<u32> =
-                            winit::dpi::PhysicalSize::from_logical(
-                                requested_size.cast::<u32>(),
-                                window.state.scale_factor(),
-                            );
-
-                        let physical_size = window.state.physical_size();
-                        if requested_physical_size.width != physical_size.width
-                            || requested_physical_size.height
-                                != physical_size.height
-                        {
-                            // FIXME what to do when we are stuck in a configure event/resize request loop
-                            // We don't have control over how winit handles this.
-                            window.resize_enabled = true;
-                            resized = true;
-                            needs_redraw = true;
-                            let s = winit::dpi::Size::Logical(
-                                requested_size.cast(),
-                            );
-                            _ = window.raw.request_surface_size(s);
-                            window.raw.set_min_surface_size(Some(s));
-                            window.raw.set_max_surface_size(Some(s));
-
-                            window.state.update(
-                                &program,
-                                window.raw.as_ref(),
-                                &WindowEvent::SurfaceResized(
-                                    requested_physical_size,
-                                ),
-                            );
-                            window.state.synchronize(
-                                &program,
-                                id,
-                                window.raw.as_ref(),
-                            );
-                        }
+                        resized = true;
+                        needs_redraw = true;
                     }
 
                     #[cfg(feature = "unconditional-rendering")]

@@ -218,6 +218,48 @@ where
     C: Compositor<Renderer = P::Renderer>,
     P::Theme: theme::Base,
 {
+    /// Fixes the window at `size`, the logical size an `autosize` widget asked for: the
+    /// size, its minimum and its maximum alike. Returns whether the size changed.
+    ///
+    /// WMDE: the maximum is kept as the application's, so that applying it again on a change
+    /// of scale does not bring back the maximum the window opened with.
+    pub fn fit_to(
+        &mut self,
+        program: &program::Instance<P>,
+        id: Id,
+        size: LogicalSize<f32>,
+    ) -> bool {
+        let physical_size: winit::dpi::PhysicalSize<u32> =
+            winit::dpi::PhysicalSize::from_logical(
+                size.cast::<u32>(),
+                self.state.scale_factor(),
+            );
+
+        let current = self.state.physical_size();
+        if physical_size.width == current.width
+            && physical_size.height == current.height
+        {
+            return false;
+        }
+
+        // FIXME what to do when we are stuck in a configure event/resize request loop
+        // We don't have control over how winit handles this.
+        self.resize_enabled = true;
+        self.max_size = Some(Size::new(size.width, size.height));
+        let s = winit::dpi::Size::Logical(size.cast());
+        _ = self.raw.request_surface_size(s);
+        self.raw.set_min_surface_size(Some(s));
+        self.raw.set_max_surface_size(Some(s));
+
+        self.state.update(
+            program,
+            self.raw.as_ref(),
+            &winit::event::WindowEvent::SurfaceResized(physical_size),
+        );
+        self.state.synchronize(program, id, self.raw.as_ref());
+        true
+    }
+
     /// Applies the application's max size, capped so the surface stays
     /// within `max_dimension` physical pixels at the current scale factor.
     pub fn apply_max_size(&self, max_dimension: Option<u32>) {

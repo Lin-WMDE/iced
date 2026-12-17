@@ -36,6 +36,14 @@ pub(crate) enum Action {
     SetCursorVisible(ObjectId, bool),
     RequestRedraw(ObjectId),
     TrackWindow(Arc<dyn winit::window::Window>, window::Id),
+    /// WMDE: makes window `id` a child of `parent`, modal to it when `modal`; `done` is sent
+    /// once the requests are out.
+    SetParent {
+        id: window::Id,
+        parent: window::Id,
+        modal: bool,
+        done: std::sync::mpsc::Sender<()>,
+    },
     ResizeWindow(window::Id),
     RemoveWindow(window::Id),
     Dropped(SurfaceIdWrapper),
@@ -63,6 +71,14 @@ impl std::fmt::Debug for Action {
             Self::TrackWindow(_arg0, arg1) => {
                 f.debug_tuple("TrackWindow").field(arg1).finish()
             }
+            Self::SetParent {
+                id, parent, modal, ..
+            } => f
+                .debug_struct("SetParent")
+                .field("id", id)
+                .field("parent", parent)
+                .field("modal", modal)
+                .finish(),
             Self::RemoveWindow(arg0) => {
                 f.debug_tuple("RemoveWindow").field(arg0).finish()
             }
@@ -144,6 +160,35 @@ impl PlatformSpecific {
             )
             .ok();
         self
+    }
+
+    /// WMDE: makes window `id` a child of `parent`, modal to it when `modal`.
+    ///
+    /// The sctk thread sends the requests, and this waits until it has: a compositor places a
+    /// window by its parent when the window maps, so they have to be out before the window's
+    /// first commit, which this thread makes. The wait is bounded, so a busy sctk thread
+    /// costs the placement, never the window.
+    pub(crate) fn set_parent(
+        &mut self,
+        id: window::Id,
+        parent: window::Id,
+        modal: bool,
+    ) {
+        let (done, sent) = std::sync::mpsc::channel();
+        self.send_wayland(Action::SetParent {
+            id,
+            parent,
+            modal,
+            done,
+        });
+        // An action that found no sctk thread drops `done`, which ends the wait at once.
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            sent.recv_timeout(std::time::Duration::from_millis(100))
+        {
+            log::warn!(
+                "parent of window {id:?} not set before its first frame"
+            );
+        }
     }
 
     pub(crate) fn send_wayland(&mut self, action: Action) {

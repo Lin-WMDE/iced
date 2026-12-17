@@ -14,4 +14,12 @@ pub struct PlatformSpecific {
     /// This flag is particularly useful for creating UI elements that need precise
     /// positioning and immediate display without window manager interference.
     pub override_redirect: bool,
+
+    /// WMDE: the window this one belongs to, set as its `xdg_toplevel` parent on Wayland
+    /// before the window maps. The parent must be open.
+    pub parent: Option<crate::window::Id>,
+
+    /// WMDE: hints, through xdg-dialog-v1, that the window is modal to [`Self::parent`]. A
+    /// compositor may then centre it on the parent and keep the parent from taking focus.
+    pub modal: bool,
 }

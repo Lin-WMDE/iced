@@ -118,7 +118,12 @@ use wayland_protocols::{
         text_input::zv3::client::zwp_text_input_v3::ZwpTextInputV3,
         viewporter::client::wp_viewport::WpViewport,
     },
-    xdg::shell::client::{xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel},
+    xdg::{
+        dialog::v1::client::{
+            xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1,
+        },
+        shell::client::{xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel},
+    },
 };
 
 pub static TOKEN_CTR: AtomicU32 = AtomicU32::new(0);
@@ -492,6 +497,9 @@ pub struct SctkState {
 
     pub(crate) corner_radius_manager: Option<CosmicCornerRadiusManagerV1>,
     pub(crate) pending_corner_radius: HashMap<core::window::Id, CornerRadius>,
+    /// WMDE: xdg-dialog-v1, for windows modal to their parent.
+    pub(crate) xdg_wm_dialog: Option<XdgWmDialogV1>,
+    pub(crate) xdg_dialogs: HashMap<core::window::Id, XdgDialogV1>,
     pub(crate) pending_blur: HashMap<core::window::Id, Vec<Rectangle>>,
 
     pub(crate) text_input_manager: Option<TextInputManager>,
@@ -1163,6 +1171,40 @@ impl SctkState {
             Some((CommonSurface::Lock(session_lock_surface), common))
         } else {
             None
+        }
+    }
+
+    /// WMDE: makes window `id` a child of window `parent`, and modal to it when `modal` and
+    /// the compositor offers xdg-dialog-v1.
+    pub(crate) fn set_parent(
+        &mut self,
+        id: core::window::Id,
+        parent: core::window::Id,
+        modal: bool,
+    ) {
+        let (Some(window), Some(parent_window)) = (
+            self.windows.iter().find(|w| w.id == id),
+            self.windows.iter().find(|w| w.id == parent),
+        ) else {
+            log::warn!("no window {id:?} or parent {parent:?} to set a parent");
+            return;
+        };
+
+        let toplevel = window.xdg_toplevel(&self.connection);
+        toplevel
+            .set_parent(Some(&parent_window.xdg_toplevel(&self.connection)));
+
+        if !modal {
+            return;
+        }
+        // A toplevel takes one dialog object only; another one is a protocol error.
+        if let Some(dialog) = self.xdg_dialogs.get(&id) {
+            dialog.set_modal();
+        } else if let Some(manager) = self.xdg_wm_dialog.as_ref() {
+            let dialog =
+                manager.get_xdg_dialog(&toplevel, &self.queue_handle, ());
+            dialog.set_modal();
+            _ = self.xdg_dialogs.insert(id, dialog);
         }
     }
 
@@ -2244,3 +2286,5 @@ pub(crate) fn send_event(
 delegate_noop!(SctkState: ignore WlSubsurface);
 delegate_noop!(SctkState: ignore WlRegion);
 delegate_noop!(SctkState: CosmicSessionLockLayerManagerV1);
+delegate_noop!(SctkState: XdgWmDialogV1);
+delegate_noop!(SctkState: XdgDialogV1);
