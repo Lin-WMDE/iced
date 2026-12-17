@@ -19,7 +19,14 @@ pub struct PlatformSpecific {
     /// before the window maps. The parent must be open.
     pub parent: Option<crate::window::Id>,
 
-    /// WMDE: hints, through xdg-dialog-v1, that the window is modal to [`Self::parent`]. A
-    /// compositor may then centre it on the parent and keep the parent from taking focus.
+    /// WMDE: the window this one belongs to when it is another program's: the handle that
+    /// program exported through xdg-foreign v2, as a portal request's `parent_window`
+    /// carries it (`wayland:<handle>`, or the bare handle). Set before the window maps, like
+    /// [`Self::parent`], which wins when both are given. An `x11:` window is ignored.
+    pub foreign_parent: Option<String>,
+
+    /// WMDE: hints, through xdg-dialog-v1, that the window is modal to its parent
+    /// ([`Self::parent`] or [`Self::foreign_parent`]). A compositor may then centre it on
+    /// the parent and keep the parent from taking focus.
     pub modal: bool,
 }

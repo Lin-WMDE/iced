@@ -40,7 +40,7 @@ pub(crate) enum Action {
     /// once the requests are out.
     SetParent {
         id: window::Id,
-        parent: window::Id,
+        parent: ParentWindow,
         modal: bool,
         done: std::sync::mpsc::Sender<()>,
     },
@@ -108,6 +108,42 @@ impl std::fmt::Debug for Action {
     }
 }
 
+/// WMDE: the window a window belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParentWindow {
+    /// A window of this program.
+    Own(window::Id),
+    /// Another program's window, by the handle it exported through xdg-foreign v2.
+    Foreign(String),
+}
+
+impl ParentWindow {
+    /// The parent `settings` ask for, if any; see `parent` and `foreign_parent` there.
+    pub(crate) fn from_settings(
+        settings: &iced_runtime::core::window::settings::PlatformSpecific,
+    ) -> Option<Self> {
+        settings.parent.map(Self::Own).or_else(|| {
+            settings
+                .foreign_parent
+                .as_deref()
+                .and_then(foreign_handle)
+                .map(Self::Foreign)
+        })
+    }
+}
+
+/// The xdg-foreign handle in a portal request's `parent_window`: `wayland:<handle>` or the
+/// bare handle. `None` for an X11 window (`x11:<xid>`) or nothing at all.
+fn foreign_handle(parent_window: &str) -> Option<String> {
+    if parent_window.starts_with("x11:") {
+        return None;
+    }
+    let handle = parent_window
+        .strip_prefix("wayland:")
+        .unwrap_or(parent_window);
+    (!handle.is_empty()).then(|| handle.to_owned())
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct WaylandSpecific {
     winit_event_sender: Option<mpsc::UnboundedSender<Control>>,
@@ -171,7 +207,7 @@ impl PlatformSpecific {
     pub(crate) fn set_parent(
         &mut self,
         id: window::Id,
-        parent: window::Id,
+        parent: ParentWindow,
         modal: bool,
     ) {
         let (done, sent) = std::sync::mpsc::channel();
@@ -412,5 +448,26 @@ impl HasWindowHandle for Window {
 impl Drop for Window {
     fn drop(&mut self) {
         self.0.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::foreign_handle;
+
+    #[test]
+    fn a_portal_parent_window_gives_its_handle() {
+        assert_eq!(
+            foreign_handle("wayland:2c5a4e1f").as_deref(),
+            Some("2c5a4e1f")
+        );
+        assert_eq!(foreign_handle("2c5a4e1f").as_deref(), Some("2c5a4e1f"));
+    }
+
+    #[test]
+    fn no_handle_from_an_x11_window_or_nothing() {
+        assert_eq!(foreign_handle("x11:3a00004"), None);
+        assert_eq!(foreign_handle("wayland:"), None);
+        assert_eq!(foreign_handle(""), None);
     }
 }

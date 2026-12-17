@@ -409,9 +409,10 @@ where
                                 let visible = settings.visible;
                                 let max_size = settings.max_size;
                                 #[cfg(wayland_platform)]
-                                let parent = settings
-                                    .platform_specific
-                                    .parent
+                                let parent =
+                                    platform_specific::ParentWindow::from_settings(
+                                        &settings.platform_specific,
+                                    )
                                     .map(|parent| {
                                         (
                                             parent,
@@ -719,7 +720,7 @@ enum Event<Message: 'static> {
         max_size: Option<Size>,
         /// WMDE: the window's parent, and whether it is modal to it.
         #[cfg(wayland_platform)]
-        parent: Option<(window::Id, bool)>,
+        parent: Option<(platform_specific::ParentWindow, bool)>,
     },
     Exit,
     Dnd(dnd::DndEvent<dnd::DndSurface>),

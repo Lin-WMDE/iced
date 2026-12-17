@@ -122,6 +122,9 @@ use wayland_protocols::{
         dialog::v1::client::{
             xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1,
         },
+        foreign::zv2::client::{
+            zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2,
+        },
         shell::client::{xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel},
     },
 };
@@ -500,6 +503,10 @@ pub struct SctkState {
     /// WMDE: xdg-dialog-v1, for windows modal to their parent.
     pub(crate) xdg_wm_dialog: Option<XdgWmDialogV1>,
     pub(crate) xdg_dialogs: HashMap<core::window::Id, XdgDialogV1>,
+    /// WMDE: xdg-foreign v2, for windows whose parent is another program's.
+    pub(crate) xdg_importer: Option<ZxdgImporterV2>,
+    /// The other program's window each window is a child of, kept while the window lives.
+    pub(crate) xdg_imported: HashMap<core::window::Id, ZxdgImportedV2>,
     pub(crate) pending_blur: HashMap<core::window::Id, Vec<Rectangle>>,
 
     pub(crate) text_input_manager: Option<TextInputManager>,
@@ -1174,25 +1181,51 @@ impl SctkState {
         }
     }
 
-    /// WMDE: makes window `id` a child of window `parent`, and modal to it when `modal` and
-    /// the compositor offers xdg-dialog-v1.
+    /// WMDE: makes window `id` a child of `parent`, and modal to it when `modal` and the
+    /// compositor offers xdg-dialog-v1.
     pub(crate) fn set_parent(
         &mut self,
         id: core::window::Id,
-        parent: core::window::Id,
+        parent: crate::platform_specific::ParentWindow,
         modal: bool,
     ) {
-        let (Some(window), Some(parent_window)) = (
-            self.windows.iter().find(|w| w.id == id),
-            self.windows.iter().find(|w| w.id == parent),
-        ) else {
-            log::warn!("no window {id:?} or parent {parent:?} to set a parent");
+        use crate::platform_specific::ParentWindow;
+
+        let Some(window) = self.windows.iter().find(|w| w.id == id) else {
+            log::warn!("no window {id:?} to set a parent of");
             return;
         };
-
         let toplevel = window.xdg_toplevel(&self.connection);
-        toplevel
-            .set_parent(Some(&parent_window.xdg_toplevel(&self.connection)));
+
+        match parent {
+            ParentWindow::Own(parent) => {
+                let Some(parent_window) =
+                    self.windows.iter().find(|w| w.id == parent)
+                else {
+                    log::warn!("no parent {parent:?} for window {id:?}");
+                    return;
+                };
+                toplevel.set_parent(Some(
+                    &parent_window.xdg_toplevel(&self.connection),
+                ));
+            }
+            ParentWindow::Foreign(handle) => {
+                let Some(importer) = self.xdg_importer.as_ref() else {
+                    log::warn!(
+                        "no xdg-foreign: window {id:?} opens without its parent"
+                    );
+                    return;
+                };
+                // A handle that names nothing is answered with `destroyed`, after which
+                // the window simply has no parent; see the `ZxdgImportedV2` handler.
+                let imported =
+                    importer.import_toplevel(handle, &self.queue_handle, id);
+                imported.set_parent_of(&window.wl_surface(&self.connection));
+                if let Some(earlier) = self.xdg_imported.insert(id, imported) {
+                    earlier.destroy();
+                }
+            }
+        }
 
         if !modal {
             return;
@@ -2288,3 +2321,4 @@ delegate_noop!(SctkState: ignore WlRegion);
 delegate_noop!(SctkState: CosmicSessionLockLayerManagerV1);
 delegate_noop!(SctkState: XdgWmDialogV1);
 delegate_noop!(SctkState: XdgDialogV1);
+delegate_noop!(SctkState: ZxdgImporterV2);

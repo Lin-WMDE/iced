@@ -158,6 +158,9 @@ impl SctkEventLoop {
                                 if let Some(dialog) = state.xdg_dialogs.remove(&id) {
                                     dialog.destroy();
                                 }
+                                if let Some(imported) = state.xdg_imported.remove(&id) {
+                                    imported.destroy();
+                                }
                                 // TODO clean up popups matching the window.
                                 if let Some(pos) = state
                                     .windows
@@ -395,6 +398,8 @@ impl SctkEventLoop {
                         ).ok(),
                         xdg_wm_dialog: registry_state.bind_one(&qh, 1..=1, ()).ok(),
                         xdg_dialogs: HashMap::new(),
+                        xdg_importer: registry_state.bind_one(&qh, 1..=1, ()).ok(),
+                        xdg_imported: HashMap::new(),
                         toplevel_manager: ToplevelManagerState::try_new(
                             &registry_state,
                             &qh,
