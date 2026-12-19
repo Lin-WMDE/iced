@@ -924,7 +924,12 @@ impl SctkState {
                     .as_ref()
                     .and_then(|p| p.pointer().data::<PointerData>())
                     .and_then(|data| data.latest_button_serial());
-                if let Some(serial) = ptr_data
+                // WMDE: a popup opened by something other than input on this client - the
+                // start menu called up over D-Bus by a key the compositor caught - has no
+                // serial to grab with. Skipping the grab left it open without focus, so 0
+                // stands in: the compositor checks a serial only against a grab already held,
+                // and a panel hosting the applet puts in a serial of its own.
+                let serial = ptr_data
                     .or_else(|| {
                         s.touch
                             .as_ref()
@@ -932,11 +937,13 @@ impl SctkState {
                             .and_then(|t| t.latest_down_serial())
                     })
                     .or_else(|| s.last_kbd_press.as_ref().map(|p| p.1))
-                {
-                    popup.xdg_popup().grab(&s.seat, serial);
-                }
+                    .unwrap_or_else(|| {
+                        log::debug!("Popup grab without an input serial");
+                        0
+                    });
+                popup.xdg_popup().grab(&s.seat, serial);
             } else {
-                log::error!("Can't take grab on popup. Missing serial.");
+                log::error!("Can't take grab on popup. Missing seat.");
             }
         }
 
