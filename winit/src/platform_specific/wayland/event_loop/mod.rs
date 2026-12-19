@@ -51,6 +51,10 @@ use state::{FrameStatus, SctkWindow, send_event};
 use std::{
     collections::{HashMap, HashSet},
     fmt::Debug,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use log::error;
 use wayland_backend::client::Backend;
@@ -79,13 +83,22 @@ pub enum Error {
     NoWaylandDisplay,
 }
 
+/// WMDE: what the main thread needs to stop the sctk thread and to wait until the thread has
+/// dropped its Wayland objects. See `Drop for WaylandSpecific`.
+#[derive(Debug)]
+pub(crate) struct SctkExit {
+    pub(crate) stop: Arc<AtomicBool>,
+    /// Disconnected once the thread has dropped everything it holds.
+    pub(crate) exited: std::sync::mpsc::Receiver<()>,
+}
+
 impl SctkEventLoop {
     pub(crate) fn new(
         winit_event_sender: mpsc::UnboundedSender<Control>,
         proxy: winit::event_loop::EventLoopProxy,
         display: OwnedDisplayHandle,
     ) -> Result<
-        calloop::channel::Sender<super::Action>,
+        (calloop::channel::Sender<super::Action>, SctkExit),
         Box<dyn std::any::Any + std::marker::Send>,
     > {
         let Ok(dh) = display.display_handle() else {
@@ -105,8 +118,16 @@ impl SctkEventLoop {
         let connection = Connection::from_backend(backend);
 
         let (action_tx, action_rx) = calloop::channel::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let (exited_tx, exited_rx) = std::sync::mpsc::channel::<()>();
         let res: std::thread::JoinHandle<Result<(), Error>> =
             std::thread::spawn(move || {
+                // WMDE: declared first, so dropped last, after every Wayland object of this
+                // thread and its connection: the main thread waits for it before it lets the
+                // display be disconnected.
+                let _exited = exited_tx;
+                let connection = connection;
                 let _display = connection.display();
                 let (globals, event_queue) =
                     registry_queue_init(&connection).map_err(Error::Global)?;
@@ -537,6 +558,11 @@ impl SctkEventLoop {
                     {
                         log::error!("SCTK dispatch error: {err}");
                     }
+                    // WMDE: the main thread is tearing the platform down and waits for this
+                    // thread; its last action sender, dropped there, woke the loop.
+                    if thread_stop.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
                     let had_events = !state.state.sctk_events.is_empty();
                     let mut wake_up = had_events;
 
@@ -607,17 +633,21 @@ impl SctkEventLoop {
                 }
             });
 
+        let exit = SctkExit {
+            stop,
+            exited: exited_rx,
+        };
         if res.is_finished() {
             log::warn!("SCTK thread finished.");
             match res.join() {
-                Ok(_) => Ok(action_tx),
+                Ok(_) => Ok((action_tx, exit)),
                 Err(e) => {
                     log::error!("SCTK thread exited with error: {e:?}");
                     return Err(e);
                 }
             }
         } else {
-            Ok(action_tx)
+            Ok((action_tx, exit))
         }
     }
 }

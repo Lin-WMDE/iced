@@ -149,6 +149,8 @@ pub(crate) struct WaylandSpecific {
     winit_event_sender: Option<mpsc::UnboundedSender<Control>>,
     proxy: Option<winit::event_loop::EventLoopProxy>,
     sender: Option<calloop::channel::Sender<Action>>,
+    /// WMDE: stops the sctk thread on drop; see `Drop for WaylandSpecific`.
+    sctk_exit: Option<event_loop::SctkExit>,
     display_handle: Option<OwnedDisplayHandle>,
     conn: Option<Connection>,
     modifiers: Modifiers,
@@ -188,13 +190,7 @@ impl PlatformSpecific {
         };
         self.wayland.display_handle = Some(display);
         self.wayland.proxy = Some(raw);
-        self.wayland.sender =
-            crate::platform_specific::event_loop::SctkEventLoop::new(
-                self.wayland.winit_event_sender.clone().unwrap(),
-                self.wayland.proxy.clone().unwrap(),
-                self.wayland.display_handle.clone().unwrap(),
-            )
-            .ok();
+        self.wayland.spawn_sctk();
         self
     }
 
@@ -233,13 +229,7 @@ impl PlatformSpecific {
             && self.wayland.display_handle.is_some()
             && self.wayland.proxy.is_some()
         {
-            self.wayland.sender =
-                crate::platform_specific::event_loop::SctkEventLoop::new(
-                    self.wayland.winit_event_sender.clone().unwrap(),
-                    self.wayland.proxy.clone().unwrap(),
-                    self.wayland.display_handle.clone().unwrap(),
-                )
-                .ok();
+            self.wayland.spawn_sctk();
         }
 
         if let Some(tx) = self.wayland.sender.as_ref() {
@@ -251,6 +241,20 @@ impl PlatformSpecific {
 }
 
 impl WaylandSpecific {
+    fn spawn_sctk(&mut self) {
+        match crate::platform_specific::event_loop::SctkEventLoop::new(
+            self.winit_event_sender.clone().unwrap(),
+            self.proxy.clone().unwrap(),
+            self.display_handle.clone().unwrap(),
+        ) {
+            Ok((sender, exit)) => {
+                self.sender = Some(sender);
+                self.sctk_exit = Some(exit);
+            }
+            Err(_) => self.sender = None,
+        }
+    }
+
     pub(crate) fn conn(&self) -> Option<&Connection> {
         self.conn.as_ref()
     }
@@ -282,6 +286,7 @@ impl WaylandSpecific {
             winit_event_sender,
             proxy,
             sender,
+            sctk_exit: _,
             display_handle,
             conn,
             surface_ids,
@@ -442,6 +447,29 @@ impl HasWindowHandle for Window {
                 ),
             )
         })
+    }
+}
+
+/// WMDE: the sctk thread works on winit's `wl_display` through a foreign backend, so its
+/// protocol objects have to be destroyed before winit disconnects the display: a thread still
+/// destroying them then crashes inside libwayland. The display stays connected while
+/// `display_handle` lives, and fields are dropped after this body, so the thread is stopped and
+/// waited for here. The wait is bounded: a stuck thread delays the exit, never blocks it.
+impl Drop for WaylandSpecific {
+    fn drop(&mut self) {
+        let Some(exit) = self.sctk_exit.take() else {
+            return;
+        };
+        exit.stop.store(true, std::sync::atomic::Ordering::Release);
+        // The only action sender: dropping it wakes the thread's event loop.
+        drop(self.sender.take());
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            exit.exited.recv_timeout(std::time::Duration::from_secs(1))
+        {
+            log::warn!(
+                "SCTK thread did not stop before the display was released"
+            );
+        }
     }
 }
 
