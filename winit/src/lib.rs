@@ -2244,13 +2244,35 @@ where
             }
             window::Action::Resize(id, size) => {
                 if let Some(window) = window_manager.get_mut(id) {
-                    let _ = window.raw.request_surface_size(
+                    let applied = window.raw.request_surface_size(
                         winit::dpi::LogicalSize {
                             width: size.width,
                             height: size.height,
                         }
                         .into(),
                     );
+
+                    // WMDE: Wayland applies the size at once and returns it, and no
+                    // `SurfaceResized` follows. Left alone, the window went on drawing
+                    // and laying out at its old size, which the compositor stretched
+                    // to the new one, and clicks landed by the old layout.
+                    if let Some(physical_size) = applied {
+                        let current = window.state.physical_size();
+                        if physical_size.width != current.width
+                            || physical_size.height != current.height
+                        {
+                            window.state.update(
+                                program,
+                                window.raw.as_ref(),
+                                &winit::event::WindowEvent::SurfaceResized(
+                                    physical_size,
+                                ),
+                            );
+                            window.request_redraw(
+                                core::window::RedrawRequest::NextFrame,
+                            );
+                        }
+                    }
                 }
             }
             window::Action::SetMinSize(id, size) => {
