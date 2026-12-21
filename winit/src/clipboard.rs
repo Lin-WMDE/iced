@@ -193,6 +193,19 @@ impl Clipboard {
         }
     }
 
+    /// The mime types the clipboard offers, without reading any data.
+    pub fn read_mime_types(&self, kind: Kind) -> Option<Vec<String>> {
+        match (&self.state, kind) {
+            (State::Connected { clipboard, .. }, Kind::Standard) => {
+                clipboard.read_mime_types().and_then(|res| res.ok())
+            }
+            (State::Connected { clipboard, .. }, Kind::Primary) => clipboard
+                .read_primary_mime_types()
+                .and_then(|res| res.ok()),
+            (State::Unavailable, _) => None,
+        }
+    }
+
     pub fn write_data(
         &mut self,
         kind: Kind,

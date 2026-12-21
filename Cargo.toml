@@ -303,9 +303,11 @@ wayland-client = { version = "0.31.5" }
 winapi = "0.3"
 # window_clipboard = "0.4.1"
 
-window_clipboard = { git = "https://github.com/pop-os/window_clipboard.git", tag = "sctk-0.20" }
-dnd = { git = "https://github.com/pop-os/window_clipboard.git", tag = "sctk-0.20" }
-mime = { git = "https://github.com/pop-os/window_clipboard.git", tag = "sctk-0.20" }
+# WMDE: the fork beside libcosmic in forks/: reads that give up on an owner of the selection that
+# never sends its data, and the offered mime types without reading any.
+window_clipboard = { path = "../../window_clipboard" }
+dnd = { path = "../../window_clipboard/dnd" }
+mime = { path = "../../window_clipboard/mime" }
 winit = { git = "https://github.com/pop-os/winit.git", rev = "9567503" }
 winit-core = { git = "https://github.com/pop-os/winit.git", rev = "9567503" }
 cursor-icon = "1.1.0"

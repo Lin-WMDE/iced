@@ -36,6 +36,9 @@ pub enum Action {
         // Box<dyn Fn(Option<(Vec<u8>, String)>) -> T + Send + 'static>,
         Kind,
     ),
+
+    /// List the mime types the clipboard offers, without reading any data.
+    ReadMimeTypes(oneshot::Sender<Option<Vec<String>>>, Kind),
 }
 
 impl std::fmt::Debug for Action {
@@ -55,6 +58,9 @@ impl std::fmt::Debug for Action {
             }
             Self::ReadData(_, _, target) => {
                 write!(f, "Action::ReadData({target:?})")
+            }
+            Self::ReadMimeTypes(_, target) => {
+                write!(f, "Action::ReadMimeTypes({target:?})")
             }
         }
     }
@@ -115,6 +121,24 @@ pub fn write_data<Message>(
         Box::new(contents),
         Kind::Standard,
     )))
+}
+
+/// The mime types the clipboard offers, without reading any data.
+///
+/// Answered from the offer the compositor sent, without waiting on the program that owns the
+/// clipboard: the way to tell whether something can be pasted. `None` where the platform does
+/// not tell the types apart from reading.
+pub fn read_mime_types() -> Task<Option<Vec<String>>> {
+    task::oneshot(|tx| {
+        crate::Action::Clipboard(Action::ReadMimeTypes(tx, Kind::Standard))
+    })
+}
+
+/// The mime types the primary clipboard offers, without reading any data.
+pub fn read_primary_mime_types() -> Task<Option<Vec<String>>> {
+    task::oneshot(|tx| {
+        crate::Action::Clipboard(Action::ReadMimeTypes(tx, Kind::Primary))
+    })
 }
 
 /// Read from the primary clipboard

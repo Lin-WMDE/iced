@@ -2157,6 +2157,9 @@ where
                 let contents = clipboard.read_data(kind, allowed);
                 _ = tx.send(contents);
             }
+            clipboard::Action::ReadMimeTypes(tx, kind) => {
+                _ = tx.send(clipboard.read_mime_types(kind));
+            }
         },
         Action::Window(action) => match action {
             window::Action::Open(id, settings, channel) => {
