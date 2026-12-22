@@ -2,16 +2,10 @@
 use iced_runtime::keyboard::{Key, Location, key::Named};
 use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
 
-/// Map the raw X11-style keycode to the `KeyCode` enum.
-///
-/// X11-style keycodes are offset by 8 from the keycodes the Linux kernel uses.
-pub fn raw_keycode_to_physicalkey(keycode: u32) -> PhysicalKey {
-    scancode_to_physicalkey(keycode.saturating_sub(8))
-}
-
 /// Map the linux scancode to Keycode.
 ///
-/// Both X11 and Wayland use keys with `+ 8` offset to linux scancode.
+/// The raw code of a key event from sctk is that scancode: the `+ 8` offset of the X11 keycodes
+/// is only in the numbers xkbcommon takes.
 pub fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
     // The keycode values are taken from linux/include/uapi/linux/input-event-codes.h, as
     // libxkbcommon's documentation seems to suggest that the keycode values we're interested in

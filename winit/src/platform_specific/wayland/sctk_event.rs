@@ -89,7 +89,7 @@ use xkeysym::Keysym;
 use super::{
     SubsurfaceInstance,
     event_loop::state::{Common, CommonSurface, SctkState},
-    keymap::raw_keycode_to_physicalkey,
+    keymap::scancode_to_physicalkey,
     subsurface_widget::remove_iced_subsurface,
     winit_window::SctkWinitWindow,
 };
@@ -632,7 +632,7 @@ impl SctkEvent {
                 }
                 KeyboardEventVariant::Press(ke) => {
                     let (key, location) = keysym_to_vkey_location(ke.keysym);
-                    let physical_key = raw_keycode_to_physicalkey(ke.raw_code);
+                    let physical_key = scancode_to_physicalkey(ke.raw_code);
                     let physical_key =
                         crate::conversion::physical_key(physical_key);
                     events.push((
@@ -662,7 +662,7 @@ impl SctkEvent {
                     ..
                 }) => {
                     let (key, location) = keysym_to_vkey_location(keysym);
-                    let physical_key = raw_keycode_to_physicalkey(raw_code);
+                    let physical_key = scancode_to_physicalkey(raw_code);
                     let physical_key =
                         crate::conversion::physical_key(physical_key);
 
@@ -685,7 +685,7 @@ impl SctkEvent {
                 }
                 KeyboardEventVariant::Release(ke) => {
                     let (k, location) = keysym_to_vkey_location(ke.keysym);
-                    let physical_key = raw_keycode_to_physicalkey(ke.raw_code);
+                    let physical_key = scancode_to_physicalkey(ke.raw_code);
                     let physical_key =
                         crate::conversion::physical_key(physical_key);
                     events.push((
