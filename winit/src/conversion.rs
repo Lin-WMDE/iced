@@ -1105,13 +1105,37 @@ pub fn physical_key(
     match physical_key {
         winit::keyboard::PhysicalKey::Code(code) => key_code(code)
             .map(keyboard::key::Physical::Code)
-            .unwrap_or(keyboard::key::Physical::Unidentified(
-                keyboard::key::NativeCode::Unidentified,
-            )),
+            .unwrap_or_else(|| {
+                keyboard::key::Physical::Unidentified(unnamed_native_code(code))
+            }),
         winit::keyboard::PhysicalKey::Unidentified(code) => {
             keyboard::key::Physical::Unidentified(native_key_code(code))
         }
     }
+}
+
+/// The scancode of a key that [`winit`] has a name for and [`iced`] does not, such as the one
+/// that mutes the microphone. Without it all such keys would look the same.
+///
+/// [`winit`]: https://github.com/rust-windowing/winit
+/// [`iced`]: https://github.com/iced-rs/iced/tree/0.12
+#[cfg(any(x11_platform, wayland_platform))]
+fn unnamed_native_code(
+    code: winit::keyboard::KeyCode,
+) -> keyboard::key::NativeCode {
+    use winit::platform::scancode::PhysicalKeyExtScancode;
+
+    code.to_scancode().map_or(
+        keyboard::key::NativeCode::Unidentified,
+        keyboard::key::NativeCode::Xkb,
+    )
+}
+
+#[cfg(not(any(x11_platform, wayland_platform)))]
+fn unnamed_native_code(
+    _code: winit::keyboard::KeyCode,
+) -> keyboard::key::NativeCode {
+    keyboard::key::NativeCode::Unidentified
 }
 
 /// Converts a `KeyCode` from [`winit`] to an [`iced`] key code.
@@ -1674,4 +1698,33 @@ pub(crate) fn a11y(
         u128::from(event.target_node.0) as u64
     );
     Event::A11y(id, event)
+}
+
+#[cfg(all(test, wayland_platform))]
+mod tests {
+    use super::{physical_key, physical_to_scancode};
+
+    use winit::keyboard::PhysicalKey;
+    use winit::platform::scancode::PhysicalKeyExtScancode;
+
+    #[test]
+    fn keys_without_a_name_in_iced_keep_their_scancode() {
+        // LaunchA, display toggle, keyboard backlight, microphone mute.
+        for scancode in [120, 227, 228, 248] {
+            let key = PhysicalKey::from_scancode(scancode);
+
+            assert!(matches!(key, PhysicalKey::Code(_)), "{scancode}");
+            assert_eq!(physical_to_scancode(physical_key(key)), Some(scancode));
+        }
+    }
+
+    #[test]
+    fn other_keys_convert_as_before() {
+        // A, volume up; keyboard brightness, which winit has no name for either.
+        for scancode in [30, 115, 229, 230] {
+            let key = PhysicalKey::from_scancode(scancode);
+
+            assert_eq!(physical_to_scancode(physical_key(key)), Some(scancode));
+        }
+    }
 }
