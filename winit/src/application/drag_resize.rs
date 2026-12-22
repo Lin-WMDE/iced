@@ -165,6 +165,13 @@ fn cursor_resize_direction(
         Default,
     }
 
+    // While a button is held the pointer is reported outside the window too.
+    if !(0.0..=win_size.width as f64).contains(&position.x)
+        || !(0.0..=win_size.height as f64).contains(&position.y)
+    {
+        return None;
+    }
+
     let xdir = if position.x < border_size {
         XDirection::West
     } else if position.x > (win_size.width as f64 - border_size) {
@@ -200,4 +207,46 @@ fn cursor_resize_direction(
             YDirection::Default => return None,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::{PhysicalPosition, PhysicalSize};
+
+    fn direction(x: f64, y: f64, border: f64) -> Option<ResizeDirection> {
+        cursor_resize_direction(
+            PhysicalSize::new(320, 500),
+            PhysicalPosition::new(x, y),
+            border,
+        )
+    }
+
+    #[test]
+    fn border_inside_the_window_resizes() {
+        assert_eq!(direction(2.0, 250.0, 8.0), Some(ResizeDirection::West));
+        assert_eq!(direction(318.0, 250.0, 8.0), Some(ResizeDirection::East));
+        assert_eq!(direction(160.0, 0.0, 8.0), Some(ResizeDirection::North));
+        assert_eq!(
+            direction(320.0, 500.0, 8.0),
+            Some(ResizeDirection::SouthEast)
+        );
+        assert_eq!(direction(160.0, 250.0, 8.0), None);
+    }
+
+    #[test]
+    fn pointer_dragged_out_of_the_window_does_not_resize() {
+        for border in [0.0, 8.0] {
+            assert_eq!(direction(-1.0, 250.0, border), None);
+            assert_eq!(direction(321.0, 250.0, border), None);
+            assert_eq!(direction(160.0, -1.0, border), None);
+            assert_eq!(direction(160.0, 501.0, border), None);
+        }
+    }
+
+    #[test]
+    fn no_border_never_resizes() {
+        assert_eq!(direction(0.0, 0.0, 0.0), None);
+        assert_eq!(direction(320.0, 500.0, 0.0), None);
+    }
 }
