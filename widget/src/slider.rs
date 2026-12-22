@@ -344,7 +344,7 @@ where
         _renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
+        _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
 
@@ -466,20 +466,16 @@ where
                 Event::Mouse(mouse::Event::CursorMoved { .. })
                 | Event::Touch(touch::Event::FingerMoved { .. }) => {
                     if state.is_dragging {
-                        let position = cursor.land().position();
-                        let outside = position.is_none_or(|position| {
-                            !viewport.contains(position)
-                        });
+                        // WMDE: the drag goes on outside of the viewport, up to
+                        // the release of the button. The compositor keeps the
+                        // pointer on the surface for as long as it is held.
+                        let _ = cursor
+                            .land()
+                            .position()
+                            .and_then(locate)
+                            .map(change);
 
-                        if outside {
-                            if let Some(on_release) = self.on_release.clone() {
-                                shell.publish(on_release);
-                            }
-                            state.is_dragging = false;
-                        } else {
-                            let _ = position.and_then(locate).map(change);
-                            shell.capture_event();
-                        }
+                        shell.capture_event();
                     }
                 }
                 Event::Mouse(mouse::Event::WheelScrolled { delta })
@@ -955,5 +951,119 @@ pub fn default(theme: &Theme, status: Status) -> Style {
         breakpoint: Breakpoint {
             color: palette.background.weak.text,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::VerticalSlider;
+    use crate::core::clipboard;
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Message {
+        Changed(f32),
+        Released,
+    }
+
+    /// Sends each event with the pointer at its point to a slider laid out in a small window
+    /// and returns what it publishes.
+    fn drag<W>(
+        mut slider: W,
+        size: Size,
+        events: &[(mouse::Event, Point)],
+    ) -> Vec<Message>
+    where
+        W: Widget<Message, crate::Theme, ()>,
+    {
+        let mut tree =
+            Tree::new(&slider as &dyn Widget<Message, crate::Theme, ()>);
+        let node = layout::Node::new(size);
+        let window = Rectangle::with_size(size);
+        let mut messages = Vec::new();
+
+        for (event, position) in events {
+            slider.update(
+                &mut tree,
+                &Event::Mouse(*event),
+                Layout::new(&node),
+                mouse::Cursor::Available(*position),
+                &(),
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &window,
+            );
+        }
+
+        messages
+    }
+
+    fn moved(position: Point) -> (mouse::Event, Point) {
+        (mouse::Event::CursorMoved { position }, position)
+    }
+
+    const PRESSED: mouse::Event =
+        mouse::Event::ButtonPressed(mouse::Button::Left);
+    const RELEASED: mouse::Event =
+        mouse::Event::ButtonReleased(mouse::Button::Left);
+
+    #[test]
+    fn a_drag_goes_on_outside_of_the_window() {
+        let far_right = Point::new(400.0, 300.0);
+        let back = Point::new(50.0, 10.0);
+        let messages = drag(
+            Slider::new(0.0..=100.0, 0.0, Message::Changed)
+                .on_release(Message::Released),
+            Size::new(100.0, 20.0),
+            &[
+                (PRESSED, back),
+                moved(far_right),
+                moved(back),
+                (RELEASED, back),
+                moved(far_right),
+            ],
+        );
+        assert_eq!(
+            messages,
+            [
+                Message::Changed(50.0),
+                Message::Changed(100.0),
+                Message::Changed(50.0),
+                Message::Released,
+            ]
+        );
+
+        let far_up = Point::new(300.0, -400.0);
+        let middle = Point::new(10.0, 50.0);
+        let messages = drag(
+            VerticalSlider::new(0.0..=100.0, 0.0, Message::Changed)
+                .on_release(Message::Released),
+            Size::new(20.0, 100.0),
+            &[(PRESSED, middle), moved(far_up), (RELEASED, far_up)],
+        );
+        assert_eq!(
+            messages,
+            [
+                Message::Changed(50.0),
+                Message::Changed(100.0),
+                Message::Released,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pointer_taken_away_ends_the_drag() {
+        let middle = Point::new(50.0, 10.0);
+        let messages = drag(
+            Slider::new(0.0..=100.0, 0.0, Message::Changed)
+                .on_release(Message::Released),
+            Size::new(100.0, 20.0),
+            &[
+                (PRESSED, middle),
+                (mouse::Event::CursorLeft, middle),
+                moved(Point::new(90.0, 10.0)),
+            ],
+        );
+        assert_eq!(messages, [Message::Changed(50.0), Message::Released]);
     }
 }

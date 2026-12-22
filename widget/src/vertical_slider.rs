@@ -255,7 +255,7 @@ where
         _renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
+        _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
         let is_dragging = state.is_dragging;
@@ -368,20 +368,11 @@ where
             Event::Mouse(mouse::Event::CursorMoved { .. })
             | Event::Touch(touch::Event::FingerMoved { .. }) => {
                 if is_dragging {
-                    let position = cursor.land().position();
-                    let outside = position.is_none_or(|position| {
-                        !viewport.contains(position)
-                    });
+                    // WMDE: goes on outside of the viewport, as in `Slider`.
+                    let _ =
+                        cursor.land().position().and_then(locate).map(change);
 
-                    if outside {
-                        if let Some(on_release) = self.on_release.clone() {
-                            shell.publish(on_release);
-                        }
-                        state.is_dragging = false;
-                    } else {
-                        let _ = position.and_then(locate).map(change);
-                        shell.capture_event();
-                    }
+                    shell.capture_event();
                 }
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta })
