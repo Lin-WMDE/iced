@@ -52,8 +52,14 @@ pub fn event_func(
                   -> bool {
                 // Keep track of border resize state and set cursor icon when in range
                 match window_event {
+                    // A mouse can enter on the border and be pressed there without a move.
                     winit::event::WindowEvent::PointerMoved {
                         position,
+                        ..
+                    }
+                    | winit::event::WindowEvent::PointerEntered {
+                        position,
+                        kind: winit::event::PointerKind::Mouse,
                         ..
                     } => {
                         let location = if is_resizable(window) {
@@ -74,7 +80,11 @@ pub fn event_func(
                                 None => restore_cursor(window, ui_interaction),
                             }
                             cursor_prev_resize_direction = location;
-                            return true;
+                            // The UI still has to learn that the pointer entered.
+                            return matches!(
+                                window_event,
+                                winit::event::WindowEvent::PointerMoved { .. }
+                            );
                         }
                     }
                     winit::event::WindowEvent::PointerLeft { .. } => {
