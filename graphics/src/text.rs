@@ -141,6 +141,13 @@ pub fn font_system() -> &'static RwLock<FontSystem> {
                 include_bytes!("../fonts/FiraSans-Regular.ttf").as_slice(),
             )),
         ]);
+
+        // cosmic-text lists the monospaced fonts once, when it is built, so it is built again
+        // from the corrected database. The fonts are not scanned a second time.
+        let (locale, mut db) = raw.into_locale_and_db();
+        mark_monospaced(&mut db, "Noto Sans Mono");
+        raw = cosmic_text::FontSystem::new_with_locale_and_db(locale, db);
+
         // cosmic-text takes Open Sans, which the desktop does not install. The packages depend
         // on Noto Sans, so text that names no font is drawn with it.
         raw.db_mut().set_sans_serif_family("Noto Sans");
@@ -151,6 +158,28 @@ pub fn font_system() -> &'static RwLock<FontSystem> {
             version: Version::default(),
         })
     })
+}
+
+/// Marks the faces of `family` as monospaced.
+///
+/// The Noto Sans Mono that distributions ship has `isFixedPitch` unset in its `post` table, the
+/// only place fontdb looks at. Unmarked, it is missing from every list of monospaced fonts and
+/// from the ones cosmic-text tries for a glyph the chosen monospaced font does not have.
+fn mark_monospaced(db: &mut cosmic_text::fontdb::Database, family: &str) {
+    let faces: Vec<_> = db
+        .faces()
+        .filter(|face| {
+            !face.monospaced
+                && face.families.iter().any(|(name, _)| name == family)
+        })
+        .cloned()
+        .collect();
+
+    for mut face in faces {
+        db.remove_face(face.id);
+        face.monospaced = true;
+        let _ = db.push_face_info(face);
+    }
 }
 
 /// Starts building the [`FontSystem`] on a background thread.
@@ -444,4 +473,48 @@ pub fn to_color(color: Color) -> cosmic_text::Color {
 pub trait Renderer {
     /// Draws the given [`Raw`] text.
     fn fill_raw(&mut self, raw: Raw);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mark_monospaced;
+    use cosmic_text::fontdb::{
+        Database, FaceInfo, ID, Language, Source, Stretch, Style, Weight,
+    };
+    use std::sync::Arc;
+
+    fn face(family: &str, weight: Weight) -> FaceInfo {
+        FaceInfo {
+            id: ID::dummy(),
+            source: Source::Binary(Arc::new([])),
+            index: 0,
+            families: vec![(family.to_owned(), Language::English_UnitedStates)],
+            post_script_name: family.replace(' ', ""),
+            style: Style::Normal,
+            weight,
+            stretch: Stretch::Normal,
+            monospaced: false,
+        }
+    }
+
+    #[test]
+    fn only_the_named_family_becomes_monospaced() {
+        let mut db = Database::new();
+        for family in ["Noto Sans", "Noto Sans Mono", "Noto Sans Mono CJK SC"] {
+            let _ = db.push_face_info(face(family, Weight::NORMAL));
+            let _ = db.push_face_info(face(family, Weight::BOLD));
+        }
+
+        mark_monospaced(&mut db, "Noto Sans Mono");
+
+        assert_eq!(db.len(), 6);
+        let mut marked: Vec<_> = db
+            .faces()
+            .filter(|face| face.monospaced)
+            .map(|face| (face.families[0].0.as_str(), face.weight.0))
+            .collect();
+        marked.sort_unstable();
+        assert_eq!(marked, [("Noto Sans Mono", 400), ("Noto Sans Mono", 700)]);
+        assert!(db.faces().all(|face| db.face(face.id).is_some()));
+    }
 }
