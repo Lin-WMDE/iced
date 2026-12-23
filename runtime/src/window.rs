@@ -117,7 +117,8 @@ pub enum Action {
     ///
     /// ## Platform-specific
     ///
-    /// - **Web / Wayland:** Unsupported.
+    /// - **Web:** Unsupported.
+    /// - **Wayland:** Requires `xdg_activation_v1`; the compositor decides.
     GainFocus(Id),
 
     /// Change the window [`Level`].

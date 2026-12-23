@@ -44,6 +44,9 @@ pub(crate) enum Action {
         modal: bool,
         done: std::sync::mpsc::Sender<()>,
     },
+    /// WMDE: brings window `id` to the front, with an activation token earned by the last
+    /// input this client had.
+    FocusWindow(window::Id),
     ResizeWindow(window::Id),
     RemoveWindow(window::Id),
     Dropped(SurfaceIdWrapper),
@@ -79,6 +82,9 @@ impl std::fmt::Debug for Action {
                 .field("parent", parent)
                 .field("modal", modal)
                 .finish(),
+            Self::FocusWindow(arg0) => {
+                f.debug_tuple("FocusWindow").field(arg0).finish()
+            }
             Self::RemoveWindow(arg0) => {
                 f.debug_tuple("RemoveWindow").field(arg0).finish()
             }

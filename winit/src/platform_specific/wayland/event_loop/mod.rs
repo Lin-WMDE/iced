@@ -173,6 +173,9 @@ impl SctkEventLoop {
                                 state.set_parent(id, parent, modal);
                                 _ = done.send(());
                             }
+                            crate::platform_specific::Action::FocusWindow(id) => {
+                                state.focus_window(id);
+                            }
                             crate::platform_specific::Action::RemoveWindow(
                                 id,
                             ) => {

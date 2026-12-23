@@ -10,11 +10,28 @@ use crate::platform_specific::wayland::event_loop::state::SctkState;
 pub struct IcedRequestData {
     id: u32,
     data: RequestData,
+    /// WMDE: the window to activate with the token, for a request nobody waits on.
+    activate: Option<WlSurface>,
 }
 
 impl IcedRequestData {
     pub fn new(data: RequestData, id: u32) -> IcedRequestData {
-        IcedRequestData { data, id }
+        IcedRequestData {
+            data,
+            id,
+            activate: None,
+        }
+    }
+
+    pub fn activating(
+        data: RequestData,
+        surface: WlSurface,
+    ) -> IcedRequestData {
+        IcedRequestData {
+            data,
+            id: 0,
+            activate: Some(surface),
+        }
     }
 }
 
@@ -36,7 +53,11 @@ impl ActivationHandler for SctkState {
     type RequestData = IcedRequestData;
 
     fn new_token(&mut self, token: String, data: &Self::RequestData) {
-        if let Some(tx) = self.token_senders.remove(&data.id) {
+        if let Some(surface) = data.activate.as_ref() {
+            if let Some(activation_state) = self.activation_state.as_ref() {
+                activation_state.activate::<SctkState>(surface, token);
+            }
+        } else if let Some(tx) = self.token_senders.remove(&data.id) {
             _ = tx.send(Some(token));
         } else {
             log::error!("Missing activation request Id.");

@@ -2422,6 +2422,11 @@ where
             window::Action::GainFocus(id) => {
                 if let Some(window) = window_manager.get_mut(id) {
                     window.raw.focus_window();
+                    // WMDE: `focus_window` does nothing on Wayland.
+                    #[cfg(wayland_platform)]
+                    platform_specific.send_wayland(
+                        crate::platform_specific::Action::FocusWindow(id),
+                    );
                 }
             }
             window::Action::SetLevel(id, level) => {

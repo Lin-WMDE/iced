@@ -158,12 +158,29 @@ pub(crate) struct SctkSeat {
     pub(crate) hidden: bool,
 }
 
+/// WMDE: serials wrap around, so the newer of two is told by the distance between them.
+fn newer_serial(a: u32, b: u32) -> u32 {
+    if b.wrapping_sub(a) < u32::MAX / 2 { b } else { a }
+}
+
 impl SctkSeat {
     pub(crate) fn set_cursor(&mut self, conn: &Connection, icon: CursorIcon) {
         if let Some(ptr) = self.ptr.as_ref() {
             _ = ptr.set_cursor(conn, icon);
             self.active_icon = Some(icon);
         }
+    }
+
+    /// WMDE: the serial of the latest press, whichever device it came from.
+    pub(crate) fn last_input_serial(&self) -> Option<u32> {
+        [
+            self.last_kbd_press.as_ref().map(|(_, serial)| *serial),
+            self.last_ptr_press.map(|(_, _, serial)| serial),
+            self.last_touch_down.map(|(_, _, serial)| serial),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(newer_serial)
     }
 
     /// Is the pointer currently over `surface`.
@@ -1186,6 +1203,33 @@ impl SctkState {
         } else {
             None
         }
+    }
+
+    /// WMDE: asks for an activation token; `new_token` activates window `id` with it.
+    pub(crate) fn focus_window(&mut self, id: core::window::Id) {
+        let Some(activation_state) = self.activation_state.as_ref() else {
+            return;
+        };
+        let Some(target) = self
+            .windows
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.wl_surface(&self.connection).clone())
+        else {
+            return;
+        };
+
+        let seat = self.seats.first();
+        let data = RequestData {
+            app_id: None,
+            seat_and_serial: seat
+                .and_then(|s| s.last_input_serial().map(|serial| (s.seat.clone(), serial))),
+            surface: seat.and_then(|s| s.kbd_focus.clone().or_else(|| s.ptr_focus.clone())),
+        };
+        activation_state.request_token_with_data(
+            &self.queue_handle,
+            IcedRequestData::activating(data, target),
+        );
     }
 
     /// WMDE: makes window `id` a child of `parent`, and modal to it when `modal` and the
@@ -2329,3 +2373,17 @@ delegate_noop!(SctkState: CosmicSessionLockLayerManagerV1);
 delegate_noop!(SctkState: XdgWmDialogV1);
 delegate_noop!(SctkState: XdgDialogV1);
 delegate_noop!(SctkState: ZxdgImporterV2);
+
+#[cfg(test)]
+mod tests {
+    use super::newer_serial;
+
+    #[test]
+    fn newer_serial_survives_the_wrap() {
+        assert_eq!(newer_serial(5, 9), 9);
+        assert_eq!(newer_serial(9, 5), 9);
+        assert_eq!(newer_serial(7, 7), 7);
+        assert_eq!(newer_serial(u32::MAX - 1, 3), 3);
+        assert_eq!(newer_serial(3, u32::MAX - 1), 3);
+    }
+}
