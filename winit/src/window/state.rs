@@ -56,6 +56,11 @@ where
         window: &dyn Window,
     ) -> Self {
         let title = program.title(window_id);
+        // The window was created with the title it was asked for with, and the program may have
+        // changed it since. `synchronize` only sends what differs from `title`.
+        if window.title() != title {
+            window.set_title(&title);
+        }
         let scale_factor = program.scale_factor(window_id);
         let theme = program.theme(window_id);
         let theme_mode =
