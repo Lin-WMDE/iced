@@ -132,16 +132,21 @@ pub fn font_system() -> &'static RwLock<FontSystem> {
     static FONT_SYSTEM: OnceLock<RwLock<FontSystem>> = OnceLock::new();
 
     FONT_SYSTEM.get_or_init(|| {
+        let mut raw = cosmic_text::FontSystem::new_with_fonts([
+            cosmic_text::fontdb::Source::Binary(Arc::new(
+                include_bytes!("../fonts/Iced-Icons.ttf").as_slice(),
+            )),
+            #[cfg(feature = "fira-sans")]
+            cosmic_text::fontdb::Source::Binary(Arc::new(
+                include_bytes!("../fonts/FiraSans-Regular.ttf").as_slice(),
+            )),
+        ]);
+        // cosmic-text takes Open Sans, which the desktop does not install. The packages depend
+        // on Noto Sans, so text that names no font is drawn with it.
+        raw.db_mut().set_sans_serif_family("Noto Sans");
+
         RwLock::new(FontSystem {
-            raw: cosmic_text::FontSystem::new_with_fonts([
-                cosmic_text::fontdb::Source::Binary(Arc::new(
-                    include_bytes!("../fonts/Iced-Icons.ttf").as_slice(),
-                )),
-                #[cfg(feature = "fira-sans")]
-                cosmic_text::fontdb::Source::Binary(Arc::new(
-                    include_bytes!("../fonts/FiraSans-Regular.ttf").as_slice(),
-                )),
-            ]),
+            raw,
             loaded_fonts: HashSet::new(),
             version: Version::default(),
         })
@@ -153,10 +158,9 @@ pub fn font_system() -> &'static RwLock<FontSystem> {
 /// Scanning the installed fonts does not depend on anything else the application does at
 /// start-up, so starting it on a thread lets it overlap with whatever the caller does next.
 ///
-/// The overlap is only with that, though: libcosmic joins the scan before it builds the
-/// window, because `preload_fonts` takes the write lock as the first statement of
-/// `iced_settings`. So the scan does **not** run alongside Vulkan initialisation, and the
-/// gain is bounded by how much work stands between the call and `run`.
+/// Whoever needs the first piece of text joins the scan. An application that takes the lock
+/// before it has a window, to load a font of its own for one, gains only the work that stands
+/// between this call and that lock.
 ///
 /// Calling this is optional and safe to repeat: [`font_system`] is a `OnceLock`, so whoever
 /// gets there first does the work and everyone else waits for that same result.
